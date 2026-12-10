@@ -212,6 +212,8 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 	r.GET("manifest.json", controllers.Manifest)
 
 	noAuth := r.Group(constants.APIPrefix)
+	// Plugin UI assets are public code. Their data calls stay authenticated.
+	noAuth.GET("plugin-assets/:id/*filepath", controllers.PluginAsset)
 	wopi := noAuth.Group("file/wopi", middleware.HashID(hashid.FileID), middleware.ViewerSessionValidation())
 	{
 		// 获取文件信息
@@ -230,6 +232,9 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 		中间件
 	*/
 	v4.Use(middleware.Session(dep)) // Done
+
+	// 插件进程调用核心 API
+	v4.Use(middleware.PluginAuth(dep))
 
 	// 用户会话
 	v4.Use(middleware.CurrentUser())
@@ -873,10 +878,33 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 		auth := v4.Group("")
 		auth.Use(middleware.LoginRequired())
 		{
+			pluginGroup := auth.Group("plugin")
+			{
+				pluginGroup.GET("discovery", controllers.PluginDiscovery)
+				pluginGroup.Any(":id/*path", controllers.PluginProxy)
+			}
+
 			// 管理
 			admin := auth.Group("admin", middleware.IsAdmin())
 			admin.Use(middleware.RequiredScopes(types.ScopeAdminRead))
 			{
+				pluginAdmin := admin.Group("plugin")
+				{
+					pluginAdmin.GET("", controllers.AdminListPlugins)
+					pluginAdmin.POST("",
+						middleware.RequiredScopes(types.ScopeAdminWrite),
+						controllers.AdminUploadPlugin,
+					)
+					pluginAdmin.PATCH(":id",
+						middleware.RequiredScopes(types.ScopeAdminWrite),
+						controllers.AdminSetPluginEnabled,
+					)
+					pluginAdmin.DELETE(":id",
+						middleware.RequiredScopes(types.ScopeAdminWrite),
+						controllers.AdminUninstallPlugin,
+					)
+				}
+
 				admin.GET("summary",
 					controllers.FromQuery[adminsvc.SummaryService](adminsvc.SummaryParamCtx{}),
 					controllers.AdminSummary,
