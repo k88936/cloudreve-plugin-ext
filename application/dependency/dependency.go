@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	iofs "io/fs"
+	"net"
 	"net/url"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/cloudreve/Cloudreve/v4/pkg/hashid"
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
 	"github.com/cloudreve/Cloudreve/v4/pkg/mediameta"
+	"github.com/cloudreve/Cloudreve/v4/pkg/plugin"
 	"github.com/cloudreve/Cloudreve/v4/pkg/queue"
 	"github.com/cloudreve/Cloudreve/v4/pkg/request"
 	"github.com/cloudreve/Cloudreve/v4/pkg/searcher"
@@ -146,6 +148,8 @@ type Dep interface {
 	SearchIndexer(ctx context.Context) searcher.SearchIndexer
 	// TextExtractor Get a singleton searcher.TextExtractor instance for text extraction.
 	TextExtractor(ctx context.Context) searcher.TextExtractor
+	// PluginManager Get a singleton plugin.Manager instance for out-of-process plugins.
+	PluginManager() *plugin.Manager
 }
 
 type dependency struct {
@@ -197,6 +201,7 @@ type dependency struct {
 	eventHub              eventhub.EventHub
 	searchIndexer         searcher.SearchIndexer
 	textExtractor         searcher.TextExtractor
+	pluginManager         *plugin.Manager
 
 	configPath        string
 	isPro             bool
@@ -872,6 +877,43 @@ func (d *dependency) TaskRegistry() queue.TaskRegistry {
 
 	d.taskRegistry = queue.NewTaskRegistry()
 	return d.taskRegistry
+}
+
+func (d *dependency) PluginManager() *plugin.Manager {
+	if d.pluginManager != nil {
+		return d.pluginManager
+	}
+
+	secret := d.ConfigProvider().System().SessionSecret
+	if secret == "" {
+		secret = d.SettingProvider().SecretKey(context.Background())
+	}
+
+	d.pluginManager = plugin.NewManager(plugin.Options{
+		Logger:      d.Logger(),
+		Root:        util.DataPath(plugin.RootDir),
+		Store:       inventory.NewPluginStore(d.DBClient()),
+		IdentityKey: []byte(secret),
+		CoreURL:     coreURL(d.ConfigProvider()),
+	})
+	return d.pluginManager
+}
+
+func coreURL(c conf.ConfigProvider) string {
+	scheme := "http"
+	addr := c.System().Listen
+	if c.SSL().CertPath != "" {
+		scheme = "https"
+		addr = c.SSL().Listen
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return ""
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
 }
 
 func (d *dependency) Shutdown(ctx context.Context) error {

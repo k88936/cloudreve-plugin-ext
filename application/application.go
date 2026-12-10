@@ -125,6 +125,11 @@ func (s *server) Start() error {
 	}
 	s.dep.ThumbQueue(context.Background()).Start()
 
+	// TODO consider slave node
+	if s.config.System().Mode == conf.MasterMode {
+		s.dep.PluginManager().Start(context.Background())
+	}
+
 	api := routers.InitRouter(s.dep)
 	api.TrustedPlatform = s.config.System().ProxyHeader
 	s.server = &http.Server{Handler: api}
@@ -180,6 +185,13 @@ func (s *server) Start() error {
 }
 
 func (s *server) Close() {
+	// TODO consider slave node
+	if s.config.System().Mode == conf.MasterMode {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		s.dep.PluginManager().Shutdown(ctx)
+		cancel()
+	}
+
 	if s.dbClient != nil {
 		s.logger.Info("Shutting down database connection...")
 		if err := s.dbClient.Close(); err != nil {
