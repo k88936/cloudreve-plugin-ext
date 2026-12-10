@@ -49,6 +49,12 @@ func SignRequired(authInstance auth.Auth) gin.HandlerFunc {
 // CurrentUser 获取登录用户
 func CurrentUser() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// PluginAuth already established the request identity.
+		if PluginAuthFromContext(c) != nil {
+			c.Next()
+			return
+		}
+
 		dep := dependency.FromContext(c)
 		shouldContinue, err := dep.TokenAuth().VerifyAndRetrieveUser(c)
 		if err != nil {
