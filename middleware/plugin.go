@@ -44,8 +44,11 @@ func PluginAuthFromContext(c *gin.Context) *PluginAuthInfo {
 	return info
 }
 
-// PluginAuth authenticates plugin-to-core calls. A plugin can either run as the
-// system user or select a target user with X-Cloudreve-Act-As.
+// PluginAuth authenticates plugin-to-core calls. With no Act-As, the call runs
+// as system user 1, the bootstrap administrator. Act-As selects another active
+// user by numeric id or hash id; that user's group permissions still apply. The
+// secret is a system credential and can act as user 1 or any active user. Plugin
+// and plugin-asset paths are excluded because they are core-to-plugin routes.
 func PluginAuth(dep dependency.Dep) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if pluginPathExcluded(c.Request.URL.Path) {

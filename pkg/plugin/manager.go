@@ -144,7 +144,10 @@ func NewManager(opts Options) *Manager {
 }
 
 // Start scans disk and the database, then starts enabled plugins. A single
-// plugin failure is reported, never fatal to core.
+// plugin failure is reported, never fatal to core. It does not run a restart
+// loop: a failed plugin remains broken until SetEnabled or a later Start.
+// Content without a DB row is registered disabled; a row without content is
+// reported as missing.
 func (m *Manager) Start(ctx context.Context) {
 	m.mu.Lock()
 	if m.started {
@@ -341,7 +344,9 @@ func (m *Manager) VerifySecret(id, secret string) bool {
 	return subtle.ConstantTimeCompare([]byte(expected), []byte(secret)) == 1
 }
 
-// Discovery returns enabled plugins that contribute a left-bar entry.
+// Discovery returns enabled plugins that contribute a left-bar entry. It does
+// not require the plugin process to be running; a broken plugin still appears
+// and its data calls fail through the proxy.
 func (m *Manager) Discovery() []Discovery {
 	m.mu.RLock()
 	states := make([]*PluginState, 0, len(m.plugins))
@@ -368,7 +373,9 @@ func (m *Manager) Discovery() []Discovery {
 	return result
 }
 
-// Install unpacks an uploaded archive. The manifest must be at its root.
+// Install unpacks an uploaded archive. The manifest must be at its root. A new
+// plugin lands disabled unless opts.Enable is set. Overwrite stops the old
+// process and replaces content, but keeps the plugin schema and data.
 func (m *Manager) Install(ctx context.Context, r io.Reader, opts InstallOptions) (PluginState, error) {
 	m.installMu.Lock()
 	defer m.installMu.Unlock()
@@ -468,7 +475,10 @@ func (m *Manager) Install(ctx context.Context, r io.Reader, opts InstallOptions)
 	return st.snapshot(), nil
 }
 
-// SetEnabled flips the database flag and starts or stops the process.
+// SetEnabled flips the database flag and starts or stops the process. Enabling
+// provisions the schema and starts the DB relay; disabling stops both and keeps
+// content and schema. A failed start leaves the flag enabled and the error on
+// the state.
 func (m *Manager) SetEnabled(ctx context.Context, id string, enabled bool) error {
 	m.mu.RLock()
 	st := m.plugins[id]
@@ -505,8 +515,9 @@ func (m *Manager) SetEnabled(ctx context.Context, id string, enabled bool) error
 	return m.start(st)
 }
 
-// Uninstall removes content and the database record. It is deliberately not a
-// disable: nothing of the plugin remains.
+// Uninstall removes content, the database record, and the plugin schema. It is
+// deliberately not a disable: nothing of the plugin remains. The schema drop
+// happens before content and the enable row are removed.
 func (m *Manager) Uninstall(ctx context.Context, id string) error {
 	if !validID(id) {
 		return fmt.Errorf("invalid plugin id %q", id)
@@ -537,8 +548,9 @@ func (m *Manager) Uninstall(ctx context.Context, id string) error {
 }
 
 // Proxy forwards the request to the plugin process. Client identity headers,
-// cookies and authorization are stripped. A signed identity payload is
-// injected instead.
+// cookies and authorization are stripped, then a signed identity payload is
+// injected. The signing key is not exposed to plugins, so the private Unix
+// socket is the trust boundary; plugins cannot verify the signature.
 func (m *Manager) Proxy(id string, claims map[string]any) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.mu.RLock()
@@ -570,6 +582,9 @@ func (m *Manager) Proxy(id string, claims map[string]any) http.Handler {
 			writeProxyError(w, http.StatusInternalServerError, "failed to encode identity")
 			return
 		}
+		// The signing key is not passed to plugins, so the signature is not
+		// verifiable there. Plugins must treat the private Unix socket as the
+		// trust boundary; the guide references this comment.
 		r.Header.Set("X-Cloudreve-Identity", base64.RawURLEncoding.EncodeToString(payload))
 		r.Header.Set("X-Cloudreve-Identity-Signature", hex.EncodeToString(m.signIdentity(id, payload)))
 
@@ -634,6 +649,11 @@ func (m *Manager) startDatabase(pluginID string) ([]string, Relay, error) {
 	return relay.Env(), relay, nil
 }
 
+// start starts one plugin process. The child runs in the plugin content
+// directory, gets HOME there, receives the inherited Unix socket on fd 3, and
+// must not store durable state in the content directory. SIGTERM asks it to
+// stop; it is killed after StopTimeout. stdout/stderr are appended to
+// .runtime/<id>.log.
 func (m *Manager) start(st *PluginState) error {
 	st.mu.Lock()
 	if st.Manifest == nil {
@@ -700,6 +720,8 @@ func (m *Manager) start(st *PluginState) error {
 
 	cmd := exec.Command(filepath.Join(dir, filepath.FromSlash(manifest.Entrypoint)))
 	cmd.Dir = dir
+	// This is the complete child environment contract. The plugin guide
+	// references this block instead of duplicating the list.
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + dir,
@@ -788,6 +810,8 @@ func (m *Manager) start(st *PluginState) error {
 	return nil
 }
 
+// watch records the process exit. It closes the log and relay, removes the
+// socket, and does not restart the plugin.
 func (st *PluginState) watch(cmd *exec.Cmd, done <-chan struct{}) {
 	<-done
 

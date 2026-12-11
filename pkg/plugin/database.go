@@ -22,7 +22,11 @@ type SQLExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// Database provisions plugin databases and starts their access relays.
+// Database provisions plugin databases and starts their access relays. It is
+// used only when core itself uses Postgres; there is no SQLite plugin database.
+// Isolation is schema-only: plugin_<id> plus public on search_path, with no
+// per-plugin role. Disable and overwrite keep the schema; uninstall drops it.
+// Use PostgreSQL $1 placeholders; the relay does not rewrite ? placeholders.
 type Database interface {
 	Provision(ctx context.Context, pluginID string) error
 	StartRelay(ctx context.Context, pluginID string) (Relay, error)
@@ -55,7 +59,9 @@ func NewPostgresDatabase(exec SQLExecer, connString, runtimeDir string, logger l
 }
 
 // Provision creates the plugin schema. The plugin's unqualified SQL resolves
-// there because the relay injects search_path.
+// there because the relay injects search_path. There is no per-plugin role;
+// schema separation is data organization, not a security boundary. The plugin
+// can still reach core tables in public.
 func (d *PostgresDatabase) Provision(ctx context.Context, pluginID string) error {
 	if !validID(pluginID) {
 		return fmt.Errorf("invalid plugin id %q", pluginID)
@@ -119,6 +125,8 @@ func (d *PostgresDatabase) StartRelay(ctx context.Context, pluginID string) (Rel
 	return r, nil
 }
 
+// postgresRelay forwards PostgreSQL protocol messages. It does not inspect or
+// rewrite SQL; the only startup change is search_path injection.
 type postgresRelay struct {
 	listener   net.Listener
 	ctx        context.Context
@@ -133,6 +141,8 @@ type postgresRelay struct {
 	wg     sync.WaitGroup
 }
 
+// Env is the complete database environment contract passed to a plugin. The
+// plugin guide points here instead of copying variable names.
 func (r *postgresRelay) Env() []string {
 	return []string{
 		"CLOUDREVE_PLUGIN_DB_HOST=" + r.dir,

@@ -61,8 +61,9 @@ type UI struct {
 	Icon  string `json:"icon"`
 }
 
-// Validate checks identifiers and relative paths. It does not touch the
-// filesystem.
+// Validate is the manifest contract: identifiers, lengths, required sections,
+// and relative paths. The plugin guide references this function instead of
+// duplicating the field rules. It does not touch the filesystem.
 func (m *Manifest) Validate() error {
 	if m == nil {
 		return errors.New("empty manifest")

@@ -14,6 +14,7 @@ import (
 )
 
 // PluginDiscovery returns the enabled left-bar entries for the current user.
+// The process need not be running; a broken plugin is still listed.
 func PluginDiscovery(c *gin.Context) {
 	dep := dependency.FromContext(c)
 	c.JSON(200, serializer.Response{Data: map[string]any{
@@ -37,10 +38,15 @@ func PluginAsset(c *gin.Context) {
 }
 
 // PluginProxy forwards the request to the plugin process over its unix socket.
+// The plugin sees only the path after /plugin/<id>, with the query preserved.
+// Core strips browser identity headers, injects X-Cloudreve-Identity, and does
+// not wrap the plugin response in the core {code,msg,data} envelope.
 func PluginProxy(c *gin.Context) {
 	dep := dependency.FromContext(c)
 	id := c.Param("id")
 
+	// These are the claims in X-Cloudreve-Identity for plugin UI requests. The
+	// plugin guide references this block instead of duplicating the schema.
 	claims := map[string]any{
 		"plugin": id,
 		"iat":    time.Now().Unix(),

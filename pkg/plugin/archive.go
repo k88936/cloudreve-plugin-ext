@@ -13,11 +13,13 @@ import (
 	"strings"
 )
 
+// Archive limits and extraction rules are authoritative here. The plugin
+// guide references these constants instead of copying their values.
 const (
 	// MaxUploadBytes is the maximum compressed archive core accepts.
-	MaxUploadBytes = 256 << 20
+	MaxUploadBytes    = 256 << 20
 	maxExtractedBytes = 512 << 20
-	maxArchiveFiles = 10000
+	maxArchiveFiles   = 10000
 )
 
 // ExtractArchive unpacks a tar or tar.gz stream into dst. The manifest must be

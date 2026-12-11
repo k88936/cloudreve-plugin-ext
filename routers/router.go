@@ -878,6 +878,8 @@ func initMasterRouter(dep dependency.Dep) *gin.Engine {
 		auth := v4.Group("")
 		auth.Use(middleware.LoginRequired())
 		{
+			// Plugin routes and admin CRUD are registered here. The plugin
+			// guide references this block instead of duplicating routes.
 			pluginGroup := auth.Group("plugin")
 			{
 				pluginGroup.GET("discovery", controllers.PluginDiscovery)
