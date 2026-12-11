@@ -1,0 +1,10 @@
+{
+  "id": "file_count",
+  "name": "File Count",
+  "entrypoint": "bin/plugin",
+  "ui": {
+    "entry": "ui/index.js",
+    "label": "File Count",
+    "icon": "mdi:file-multiple-outline"
+  }
+}

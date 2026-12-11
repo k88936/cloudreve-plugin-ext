@@ -1,0 +1,10 @@
+{
+  "id": "log_echo",
+  "name": "Log Echo",
+  "entrypoint": "bin/plugin",
+  "ui": {
+    "entry": "ui/index.js",
+    "label": "Log Echo",
+    "icon": "mdi:file-document-outline"
+  }
+}
