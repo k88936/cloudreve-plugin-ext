@@ -3,9 +3,11 @@ package plugin
 import (
 	"context"
 	"database/sql"
+	"net"
 	"testing"
 
 	"github.com/cloudreve/Cloudreve/v4/pkg/logging"
+	"github.com/jackc/pgx/v5/pgproto3"
 )
 
 type fakeSQLExecer struct {
@@ -37,5 +39,33 @@ func TestPostgresDatabaseProvision(t *testing.T) {
 
 	if err := db.Provision(context.Background(), "../escape"); err == nil {
 		t.Fatal("invalid plugin id accepted")
+	}
+	if err := db.Provision(context.Background(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err == nil {
+		t.Fatal("overlong plugin id accepted")
+	}
+}
+
+func TestReceiveStartupCancelRequest(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	packet, err := (&pgproto3.CancelRequest{ProcessID: 42, SecretKey: 99}).Encode(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_, _ = client.Write(packet)
+	}()
+
+	_, startup, cancel, err := receiveStartup(server)
+	if err != nil {
+		t.Fatalf("receiveStartup failed: %v", err)
+	}
+	if startup != nil {
+		t.Fatal("startup message returned for a cancellation request")
+	}
+	if cancel == nil || cancel.ProcessID != 42 || cancel.SecretKey != 99 {
+		t.Fatalf("cancel = %+v, want pid 42 secret 99", cancel)
 	}
 }

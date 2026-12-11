@@ -39,7 +39,9 @@ var (
 	// ErrNotRunning means the plugin process is not serving its socket.
 	ErrNotRunning = errors.New("plugin is not running")
 
-	idPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
+	// Postgres truncates identifiers to 63 bytes. The schema prefix "plugin_"
+	// takes 7, so the id may use at most 56 bytes.
+	idPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,55}$`)
 )
 
 // Manifest is the complete plugin declaration. It lives at the archive root

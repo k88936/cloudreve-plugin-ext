@@ -186,9 +186,13 @@ func (r *postgresRelay) accept() {
 func (r *postgresRelay) handle(pluginConn net.Conn) {
 	defer pluginConn.Close()
 
-	backend, startup, err := receiveStartup(pluginConn)
+	backend, startup, cancelRequest, err := receiveStartup(pluginConn)
 	if err != nil {
 		r.logger.Debug("Plugin DB relay startup failed: %s", err)
+		return
+	}
+	if cancelRequest != nil {
+		r.cancelBackend(cancelRequest.ProcessID, cancelRequest.SecretKey)
 		return
 	}
 	if startup == nil {
@@ -210,31 +214,70 @@ func (r *postgresRelay) handle(pluginConn net.Conn) {
 	r.proxy(pluginConn, hijacked.Conn, backend)
 }
 
-func receiveStartup(conn net.Conn) (*pgproto3.Backend, *pgproto3.StartupMessage, error) {
+func receiveStartup(conn net.Conn) (*pgproto3.Backend, *pgproto3.StartupMessage, *pgproto3.CancelRequest, error) {
 	backend := pgproto3.NewBackend(conn, conn)
 	for {
 		msg, err := backend.ReceiveStartupMessage()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 
 		switch m := msg.(type) {
 		case *pgproto3.SSLRequest:
 			if _, err := conn.Write([]byte{'N'}); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 		case *pgproto3.GSSEncRequest:
 			if _, err := conn.Write([]byte{'N'}); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 		case *pgproto3.CancelRequest:
-			return backend, nil, nil
+			return backend, nil, m, nil
 		case *pgproto3.StartupMessage:
-			return backend, m, nil
+			return backend, m, nil, nil
 		default:
-			return nil, nil, fmt.Errorf("unexpected startup message %T", msg)
+			return nil, nil, nil, fmt.Errorf("unexpected startup message %T", msg)
 		}
 	}
+}
+
+// cancelBackend forwards a PostgreSQL cancellation request to the real server.
+// The plugin only knows the backend PID and secret the relay sent during
+// startup, so the relay opens a separate short-lived connection and replays the
+// request there.
+func (r *postgresRelay) cancelBackend(processID, secretKey uint32) {
+	cfg, err := pgconn.ParseConfig(r.connString)
+	if err != nil {
+		r.logger.Warning("Plugin DB relay cannot parse cancellation config: %s", err)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+	defer cancel()
+
+	network, address := pgconn.NetworkAddress(cfg.Host, cfg.Port)
+	conn, err := cfg.DialFunc(ctx, network, address)
+	if err != nil {
+		r.logger.Debug("Plugin DB relay cancellation dial failed: %s", err)
+		return
+	}
+	defer conn.Close()
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	packet, err := (&pgproto3.CancelRequest{ProcessID: processID, SecretKey: secretKey}).Encode(nil)
+	if err != nil {
+		r.logger.Debug("Plugin DB relay cancellation encode failed: %s", err)
+		return
+	}
+	if _, err := conn.Write(packet); err != nil {
+		r.logger.Debug("Plugin DB relay cancellation write failed: %s", err)
+		return
+	}
+
+	// PostgreSQL closes the cancellation connection after processing it.
+	_, _ = conn.Read(make([]byte, 1))
 }
 
 func (r *postgresRelay) connectBackend() (*pgconn.HijackedConn, error) {
