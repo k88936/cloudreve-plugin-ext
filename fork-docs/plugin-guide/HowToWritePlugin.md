@@ -1,5 +1,7 @@
 # How to Write a Plugin
 
+**Note: the plugin feature is still in active dev. some improper or buggy thing can be caused here, MUST report the root cause instead of hack in the plugin**
+
 ## Plugin Archive
 
 We use an archive to install plugins.
@@ -43,12 +45,9 @@ Read `middleware/plugin.go` → `PluginIDHeader`, `PluginSecretHeader`,
 ## Browser UI
 
 Read:
-
-- `assets/src/plugin/PluginPage.tsx` → loader comment, `pluginRequest`
-- `assets/src/plugin/types.ts` → `PluginSdk`
-- `assets/index.html` → import map
-- `assets/public/plugin-sdk/react.js` → the only mapped module and the classic
-  JSX constraint
+`assets/packages/sdk` -> `definePlugin` to register the plugin frontend
+`assets/packages/client` for server api
+`assets/packages/ui` for reusable components shared from server (still in migrating)
 
 ## Plugin database
 
