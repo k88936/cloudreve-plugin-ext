@@ -1,0 +1,10 @@
+{
+  "id": "media_shelf",
+  "name": "Media Shelf",
+  "entrypoint": "bin/plugin",
+  "ui": {
+    "entry": "ui/index.js",
+    "label": "Media Shelf",
+    "icon": "mdi:view-gallery-outline"
+  }
+}

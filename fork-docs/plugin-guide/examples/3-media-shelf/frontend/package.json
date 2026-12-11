@@ -1,0 +1,21 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@cloudreve/actions": "file:../../../../../assets/packages/actions",
+    "@cloudreve/client": "file:../../../../../assets/packages/client",
+    "@cloudreve/ui": "file:../../../../../assets/packages/ui",
+    "@types/react": "18.3.28",
+    "@types/react-dom": "18.3.7",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "5.2.2",
+    "vite": "5.4.6",
+    "less": "4.2.0",
+    "vite-plugin-css-injected-by-js": "3.5.2",
+    "@cloudreve/plugin-sdk": "file:../../../../../assets/packages/sdk"
+  }
+}

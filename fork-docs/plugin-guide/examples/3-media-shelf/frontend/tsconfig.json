@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@cloudreve/client": ["../../../../../assets/packages/client/src/index.ts"],
+      "@cloudreve/client/*": ["../../../../../assets/packages/client/src/*"],
+      "@cloudreve/actions": ["../../../../../assets/packages/actions/src/index.ts"],
+      "@cloudreve/actions/*": ["../../../../../assets/packages/actions/src/*"],
+      "@cloudreve/ui": ["../../../../../assets/packages/ui/src/index.ts"],
+      "@cloudreve/ui/*": ["../../../../../assets/packages/ui/src/*"],
+      "@cloudreve/plugin-sdk": ["../../../../../assets/packages/sdk/src/index.tsx"],
+      "@cloudreve/plugin-sdk/*": ["../../../../../assets/packages/sdk/src/*"]
+    }
+  },
+  "include": ["src"]
+}
