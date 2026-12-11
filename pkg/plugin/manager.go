@@ -66,6 +66,7 @@ type PluginState struct {
 	exitErr  error
 	proxy    *httputil.ReverseProxy
 	logFile  *os.File
+	relay    Relay
 	stopping bool
 }
 
@@ -91,6 +92,7 @@ type Options struct {
 	Store        Store
 	IdentityKey  []byte
 	CoreURL      string
+	Database     Database
 	StartTimeout time.Duration
 	StopTimeout  time.Duration
 }
@@ -103,6 +105,7 @@ type Manager struct {
 	store        Store
 	identityKey  []byte
 	coreURL      string
+	database     Database
 	startTimeout time.Duration
 	stopTimeout  time.Duration
 
@@ -133,6 +136,7 @@ func NewManager(opts Options) *Manager {
 		store:        opts.Store,
 		identityKey:  opts.IdentityKey,
 		coreURL:      opts.CoreURL,
+		database:     opts.Database,
 		startTimeout: opts.StartTimeout,
 		stopTimeout:  opts.StopTimeout,
 		plugins:      make(map[string]*PluginState),
@@ -516,6 +520,11 @@ func (m *Manager) Uninstall(ctx context.Context, id string) error {
 	if st != nil {
 		st.stop(m.stopTimeout)
 	}
+	if m.database != nil {
+		if err := m.database.Drop(ctx, id); err != nil {
+			return fmt.Errorf("drop plugin database: %w", err)
+		}
+	}
 	if err := os.RemoveAll(filepath.Join(m.root, id)); err != nil {
 		return err
 	}
@@ -607,6 +616,24 @@ func (m *Manager) OpenAsset(id, name string) (io.ReadSeekCloser, string, error) 
 	return f, info.Name(), nil
 }
 
+func (m *Manager) startDatabase(pluginID string) ([]string, Relay, error) {
+	if m.database == nil {
+		return nil, nil, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	if err := m.database.Provision(ctx, pluginID); err != nil {
+		return nil, nil, err
+	}
+	relay, err := m.database.StartRelay(context.Background(), pluginID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return relay.Env(), relay, nil
+}
+
 func (m *Manager) start(st *PluginState) error {
 	st.mu.Lock()
 	if st.Manifest == nil {
@@ -662,6 +689,15 @@ func (m *Manager) start(st *PluginState) error {
 		return err
 	}
 
+	dbEnv, relay, err := m.startDatabase(st.ID)
+	if err != nil {
+		socketFile.Close()
+		logFile.Close()
+		_ = os.Remove(socket)
+		st.setErr(fmt.Errorf("plugin database: %w", err))
+		return err
+	}
+
 	cmd := exec.Command(filepath.Join(dir, filepath.FromSlash(manifest.Entrypoint)))
 	cmd.Dir = dir
 	cmd.Env = []string{
@@ -675,6 +711,7 @@ func (m *Manager) start(st *PluginState) error {
 		"CLOUDREVE_PLUGIN_SECRET=" + m.pluginSecret(manifest.ID),
 		"CLOUDREVE_CORE_URL=" + m.coreURL,
 	}
+	cmd.Env = append(cmd.Env, dbEnv...)
 	cmd.ExtraFiles = []*os.File{socketFile}
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
@@ -685,6 +722,9 @@ func (m *Manager) start(st *PluginState) error {
 		socketFile.Close()
 		logFile.Close()
 		_ = os.Remove(socket)
+		if relay != nil {
+			_ = relay.Close()
+		}
 		st.setErr(fmt.Errorf("failed to spawn plugin: %w", err))
 		return err
 	}
@@ -698,6 +738,7 @@ func (m *Manager) start(st *PluginState) error {
 	st.socket = socket
 	st.done = done
 	st.logFile = logFile
+	st.relay = relay
 	st.stopping = false
 	st.mu.Unlock()
 
@@ -727,8 +768,12 @@ func (m *Manager) start(st *PluginState) error {
 		st.Running = false
 		st.Err = err.Error()
 		st.logFile = nil
+		st.relay = nil
 		st.mu.Unlock()
 		logFile.Close()
+		if relay != nil {
+			_ = relay.Close()
+		}
 		return err
 	}
 
@@ -755,11 +800,13 @@ func (st *PluginState) watch(cmd *exec.Cmd, done <-chan struct{}) {
 	wasStopping := st.stopping
 	socket := st.socket
 	logFile := st.logFile
+	relay := st.relay
 	st.cmd = nil
 	st.socket = ""
 	st.done = nil
 	st.proxy = nil
 	st.logFile = nil
+	st.relay = nil
 	st.Running = false
 	if !wasStopping {
 		if exitErr != nil {
@@ -774,6 +821,9 @@ func (st *PluginState) watch(cmd *exec.Cmd, done <-chan struct{}) {
 	if logFile != nil {
 		logFile.Close()
 	}
+	if relay != nil {
+		_ = relay.Close()
+	}
 }
 
 func (st *PluginState) stop(timeout time.Duration) {
@@ -781,8 +831,13 @@ func (st *PluginState) stop(timeout time.Duration) {
 	cmd := st.cmd
 	done := st.done
 	if cmd == nil {
+		relay := st.relay
+		st.relay = nil
 		st.Running = false
 		st.mu.Unlock()
+		if relay != nil {
+			_ = relay.Close()
+		}
 		return
 	}
 	st.stopping = true
@@ -803,9 +858,14 @@ func (st *PluginState) stop(timeout time.Duration) {
 		st.done = nil
 		st.proxy = nil
 	}
+	relay := st.relay
+	st.relay = nil
 	st.Running = false
 	st.stopping = false
 	st.mu.Unlock()
+	if relay != nil {
+		_ = relay.Close()
+	}
 }
 
 func (st *PluginState) setErr(err error) {

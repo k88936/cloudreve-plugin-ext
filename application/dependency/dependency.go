@@ -6,6 +6,8 @@ import (
 	iofs "io/fs"
 	"net"
 	"net/url"
+	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -889,14 +891,56 @@ func (d *dependency) PluginManager() *plugin.Manager {
 		secret = d.SettingProvider().SecretKey(context.Background())
 	}
 
-	d.pluginManager = plugin.NewManager(plugin.Options{
+	opts := plugin.Options{
 		Logger:      d.Logger(),
 		Root:        util.DataPath(plugin.RootDir),
 		Store:       inventory.NewPluginStore(d.DBClient()),
 		IdentityKey: []byte(secret),
 		CoreURL:     coreURL(d.ConfigProvider()),
-	})
+	}
+	if connString, ok := pluginPostgresConnString(d.ConfigProvider()); ok {
+		opts.Database = plugin.NewPostgresDatabase(
+			d.DBClient(),
+			connString,
+			filepath.Join(util.DataPath(plugin.RootDir), plugin.RuntimeDir),
+			d.Logger(),
+		)
+	}
+
+	d.pluginManager = plugin.NewManager(opts)
 	return d.pluginManager
+}
+
+func pluginPostgresConnString(c conf.ConfigProvider) (string, bool) {
+	db := c.Database()
+	if db.Type != conf.PostgresDB {
+		return "", false
+	}
+	if db.DatabaseURL != "" {
+		return db.DatabaseURL, true
+	}
+
+	host := db.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := db.Port
+	if port == 0 {
+		port = 5432
+	}
+	name := db.Name
+	if name == "" {
+		name = "cloudreve"
+	}
+
+	u := &url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(db.User, db.Password),
+		Host:     net.JoinHostPort(host, strconv.Itoa(port)),
+		Path:     "/" + name,
+		RawQuery: "sslmode=disable",
+	}
+	return u.String(), true
 }
 
 func coreURL(c conf.ConfigProvider) string {
