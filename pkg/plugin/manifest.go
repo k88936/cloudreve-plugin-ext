@@ -56,9 +56,10 @@ type Manifest struct {
 // UI is the single left-bar contribution and the ES module that implements
 // its content.
 type UI struct {
-	Entry string `json:"entry"`
-	Label string `json:"label"`
-	Icon  string `json:"icon"`
+	Entry      string  `json:"entry"`
+	Label      string  `json:"label"`
+	Icon       string  `json:"icon"`
+	AdminEntry *string `json:"adminEntry,omitempty"`
 }
 
 // Validate is the manifest contract: identifiers, lengths, required sections,
@@ -82,6 +83,11 @@ func (m *Manifest) Validate() error {
 	}
 	if _, err := safeRelPath(m.UI.Entry); err != nil {
 		return fmt.Errorf("invalid ui.entry: %w", err)
+	}
+	if m.UI.AdminEntry != nil {
+		if _, err := safeRelPath(*m.UI.AdminEntry); err != nil {
+			return fmt.Errorf("invalid ui.adminEntry: %w", err)
+		}
 	}
 	if strings.TrimSpace(m.UI.Label) == "" || len(m.UI.Label) > 64 {
 		return errors.New("ui.label is required and must be at most 64 bytes")

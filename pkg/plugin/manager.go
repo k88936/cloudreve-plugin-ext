@@ -16,7 +16,6 @@ import (
 	"net/http/httputil"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -361,12 +360,16 @@ func (m *Manager) Discovery() []Discovery {
 		if !snap.Enabled || snap.Manifest == nil || snap.Manifest.UI == nil {
 			continue
 		}
+		entry, err := safeRelPath(snap.Manifest.UI.Entry)
+		if err != nil {
+			continue
+		}
 		result = append(result, Discovery{
 			ID:    snap.ID,
 			Label: snap.Manifest.UI.Label,
 			Icon:  snap.Manifest.UI.Icon,
 			Path:  "/plugin/" + snap.ID,
-			Entry: "/api/v4/plugin-assets/" + snap.ID + "/" + path.Base(snap.Manifest.UI.Entry),
+			Entry: "/api/v4/plugin-assets/" + snap.ID + "/" + entry,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
@@ -592,8 +595,7 @@ func (m *Manager) Proxy(id string, claims map[string]any) http.Handler {
 	})
 }
 
-// OpenAsset opens a file below the UI entry's directory. Assets are public
-// code; no identity is involved.
+// OpenAsset opens a public asset below the plugin installation.
 func (m *Manager) OpenAsset(id, name string) (io.ReadSeekCloser, string, error) {
 	m.mu.RLock()
 	st := m.plugins[id]
@@ -610,8 +612,7 @@ func (m *Manager) OpenAsset(id, name string) (io.ReadSeekCloser, string, error) 
 		return nil, "", fmt.Errorf("%w: plugin %q has no UI", ErrNotFound, id)
 	}
 
-	uiDir := filepath.Dir(filepath.Join(dir, filepath.FromSlash(manifest.UI.Entry)))
-	target, err := safeJoin(uiDir, name)
+	target, err := safeJoin(dir, name)
 	if err != nil {
 		return nil, "", err
 	}
