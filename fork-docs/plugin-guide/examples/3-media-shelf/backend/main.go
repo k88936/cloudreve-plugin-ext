@@ -5,14 +5,41 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 )
+
+const settingsFile = "settings.json"
+
+type settings struct {
+	Greeting string `json:"greeting"`
+}
+
+var settingsMu sync.Mutex
+
+func loadSettings() settings {
+	var s settings
+	raw, err := os.ReadFile(settingsFile)
+	if err == nil {
+		_ = json.Unmarshal(raw, &s)
+	}
+	return s
+}
+
+func saveSettings(s settings) error {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(settingsFile, raw, 0o600)
+}
 
 func main() {
 	fd := 3
@@ -37,6 +64,28 @@ func main() {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	mux.HandleFunc("/settings", func(w http.ResponseWriter, r *http.Request) {
+		settingsMu.Lock()
+		defer settingsMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(loadSettings())
+		case http.MethodPut:
+			var s settings
+			if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
+				http.Error(w, "invalid settings", http.StatusBadRequest)
+				return
+			}
+			if err := saveSettings(s); err != nil {
+				http.Error(w, "cannot save settings", http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(s)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
 	})
 
 	sigs := make(chan os.Signal, 1)

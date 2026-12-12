@@ -5,6 +5,7 @@
   "ui": {
     "entry": "ui/index.js",
     "label": "Media Shelf",
-    "icon": "mdi:view-gallery-outline"
+    "icon": "mdi:view-gallery-outline",
+    "adminEntry": "ui/admin.js"
   }
 }

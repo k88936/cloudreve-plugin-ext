@@ -32,9 +32,12 @@ export default defineConfig({
     outDir: "../build/ui",
     emptyOutDir: true,
     lib: {
-      entry: resolve(__dirname, "src/index.tsx"),
+      entry: {
+        index: resolve(__dirname, "src/index.tsx"),
+        admin: resolve(__dirname, "src/admin.tsx"),
+      },
       formats: ["es"],
-      fileName: () => "index.js",
+      fileName: (_format, entryName) => `${entryName}.js`,
     },
     rollupOptions: {
       external: ["react", "react/jsx-runtime"],
