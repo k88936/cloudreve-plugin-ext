@@ -485,7 +485,8 @@ func (s *FileURLService) Get(c *gin.Context) (*FileURLResponse, error) {
 type (
 	FileThumbParameterCtx struct{}
 	FileThumbService      struct {
-		Uri string `form:"uri" binding:"required"`
+		Uri string `form:"uri"`
+		ID  string `form:"id"`
 	}
 	FileThumbResponse struct {
 		Url     string     `json:"url"`
@@ -499,6 +500,23 @@ func (s *FileThumbService) Get(c *gin.Context) (*FileThumbResponse, error) {
 	user := inventory.UserFromContext(c)
 	m := manager.NewFileManager(dep, user)
 	defer m.Recycle()
+
+	// A file id is what a caller that does not keep paths asks with: the
+	// path is resolved here instead, so a renamed file keeps its thumbnail.
+	if s.Uri == "" {
+		if s.ID == "" {
+			return nil, serializer.NewError(serializer.CodeParamErr, "uri or id is required", nil)
+		}
+		fileId, err := dep.HashIDEncoder().Decode(s.ID, hashid.FileID)
+		if err != nil {
+			return nil, serializer.NewError(serializer.CodeParamErr, "unknown file id", err)
+		}
+		file, err := m.TraverseFile(c, fileId)
+		if err != nil {
+			return nil, fmt.Errorf("failed to traverse file: %w", err)
+		}
+		s.Uri = file.Uri(true).String()
+	}
 
 	uri, err := fs.NewUriFromString(s.Uri)
 	if err != nil {

@@ -146,5 +146,13 @@ func (f *DBFS) PatchMetadata(ctx context.Context, path []*fs.URI, metas ...fs.Me
 		return serializer.NewError(serializer.CodeDBError, "Failed to commit metadata change", err)
 	}
 
+	// Metadata is what a plugin derives a document index from - capture time,
+	// dimensions, coordinates - and it is written after the upload by a
+	// background task. Without a change event the index would keep whatever the
+	// file looked like before the task ran.
+	for _, target := range targets {
+		f.emitFileModified(ctx, target)
+	}
+
 	return ae.Aggregate()
 }
