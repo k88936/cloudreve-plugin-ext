@@ -356,7 +356,10 @@ func (service *FileUpdateService) PutContent(c *gin.Context, ls fs.LockSession) 
 type (
 	FileURLParameterCtx struct{}
 	FileURLService      struct {
-		Uris              []string `json:"uris" binding:"required"`
+		// Files are addressed either by uri or, for a caller that keeps file
+		// ids only, by hashid. The two lists are concatenated.
+		Uris              []string `json:"uris"`
+		IDs               []string `json:"ids"`
 		Download          bool     `json:"download"`
 		Redirect          bool     `json:"redirect"` // Only works if Uris count is 1.
 		Entity            string   `json:"entity"`   // Only works if Uris count is 1.
@@ -380,7 +383,7 @@ const (
 )
 
 func (s *FileURLService) GetUris() []string {
-	return s.Uris
+	return append(append([]string{}, s.Uris...), s.IDs...)
 }
 
 // GetArchiveDownloadSession generates temporary download session for archive download.
@@ -434,7 +437,27 @@ func (s *FileURLService) Get(c *gin.Context) (*FileURLResponse, error) {
 	m := manager.NewFileManager(dep, user)
 	defer m.Recycle()
 
-	uris, err := fs.NewUriFromStrings(s.Uris...)
+	if len(s.Uris)+len(s.IDs) == 0 {
+		return nil, serializer.NewError(serializer.CodeParamErr, "uris or ids is required", nil)
+	}
+
+	// A file id first becomes the uri it names, so the rest of this call does not
+	// care which way the caller addressed the file.
+	resolved := make([]string, 0, len(s.Uris)+len(s.IDs))
+	resolved = append(resolved, s.Uris...)
+	for _, raw := range s.IDs {
+		fileID, err := dep.HashIDEncoder().Decode(raw, hashid.FileID)
+		if err != nil {
+			return nil, serializer.NewError(serializer.CodeParamErr, "unknown file id", err)
+		}
+		file, err := m.TraverseFile(c, fileID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to traverse file: %w", err)
+		}
+		resolved = append(resolved, file.Uri(true).String())
+	}
+
+	uris, err := fs.NewUriFromStrings(resolved...)
 	if err != nil {
 		return nil, serializer.NewError(serializer.CodeParamErr, "unknown uri", err)
 	}
